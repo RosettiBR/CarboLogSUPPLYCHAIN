@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CarboLog - Dashboard MVP</title>
+  <!-- Tive que construir um fallback pois o CDN falhou -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js" crossorigin="anonymous"></script>
+<script>
+  if (typeof ethers === 'undefined') {
+    console.warn('cdnjs falhou, carregando fallback via jsDelivr...');
+    document.write('<scr' + 'ipt src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"><\/scr' + 'ipt>');
+  }
+</script>
+<script>
+  window.addEventListener('DOMContentLoaded', function () {
+    if (typeof ethers === 'undefined') {
+      alert('Não foi possível carregar a biblioteca ethers.js. Verifique sua conexão e recarregue a página.');
+    } else {
+      console.log('✅ ethers.js carregado com sucesso, versão:', ethers.version);
+    }
+  });
+</script>
+  <style>
+    body {
+      font-family: sans-serif;
+      padding: 20px;
+      background: #f4f4f4;
+      color: #222;
+    }
+
+    .card {
+      background: white;
+      padding: 16px;
+      margin-bottom: 16px;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    }
+
+    input {
+      display: block;
+      width: 100%;
+      max-width: 320px;
+      margin: 8px 0 12px;
+      padding: 10px;
+    }
+
+    button {
+      cursor: pointer;
+      padding: 10px 14px;
+      background: #28a745;
+      color: white;
+      border: none;
+      border-radius: 5px;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .status {
+      margin-top: 12px;
+      font-size: 14px;
+    }
+
+    .error {
+      color: #b00020;
+    }
+
+    .success {
+      color: #1e7e34;
+    }
+  </style>
+</head>
+<body>
+  <h1>CarboLog Web3 - Registros Seguros de Descarbonização</h1>
+
+  <button id="connectBtn">Conectar MetaMask</button>
+  <p id="walletAddress">Status: Não conectado</p>
+
+  <div class="card">
+    <h3>NFT: Emitir Certificado de Carbono</h3>
+    <input type="text" id="routeInput" placeholder="Nome da Rota (ex: ROTA-01)" />
+    <input type="number" id="co2Input" placeholder="CO2 salvo (kg)" min="1" />
+    <button id="mintBtn">Emitir NFT</button>
+
+    <div id="resultArea" style="display:none; margin-top:15px;">
+      <p><strong>✅ Registro realizado</strong></p>
+      <p id="resumoTx"></p>
+      <a id="linkEtherscan" href="#" target="_blank" rel="noopener noreferrer">Ver no Etherscan</a>
+    </div>
+
+    <p id="mintStatus" class="status"></p>
+  </div>
+
+  <div class="card">
+    <h3>Oráculo: Consultar preço ETH</h3>
+    <button id="priceBtn">Ver preço ETH</button>
+    <p id="priceDisplay">Preço: --</p>
+    <p id="priceStatus" class="status"></p>
+  </div>
+
+  <script>
+    let provider = null;
+    let signer = null;
+    let nftContract = null;
+    let stakingContract = null;
+
+    const EXPECTED_CHAIN_ID = 11155111; // Sepolia
+
+    const nftAddr = "0x928018022207cfb4860bda8c988d12fccdfb20c2";
+    const stakingAddr = "0x63FE3530A027C2cDF01F686A5FA4C40D23a87B70";
+
+    const nftABI = [
+      "function issueCertificate(address transportadora, string memory tokenURI, uint256 _co2Saved, string memory _routeId) public returns (uint256)"
+    ];
+
+    const stakingABI = [
+      "function getLatestPrice() public view returns (int256)"
+    ];
+
+    const connectBtn = document.getElementById("connectBtn");
+    const mintBtn = document.getElementById("mintBtn");
+    const priceBtn = document.getElementById("priceBtn");
+
+    function setText(id, text, className = "") {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = `status ${className}`.trim();
+    }
+
+    async function ensureWalletConnected() {
+      if (!window.ethereum) {
+        throw new Error("MetaMask não encontrada.");
+      }
+      if (!signer || !nftContract || !stakingContract) {
+        throw new Error("Conecte sua carteira primeiro.");
+      }
+    }
+
+    async function ensureCorrectNetwork() {
+      const network = await provider.getNetwork();
+      if (network.chainId !== EXPECTED_CHAIN_ID) {
+        throw new Error("Conecte na rede Sepolia.");
+      }
+    }
+
+  async function connectWallet() {
+    try {
+      if (!window.ethereum) {
+        alert("MetaMask não encontrada.");
+        return;
+      }
+
+      connectBtn.disabled = true;
+
+      provider = new ethers.providers.Web3Provider(window.ethereum);
+      await provider.send("eth_requestAccounts", []);
+      signer = provider.getSigner();
+
+      const address = await signer.getAddress();
+      const network = await provider.getNetwork();
+
+      nftContract = new ethers.Contract(nftAddr, nftABI, signer);
+      stakingContract = new ethers.Contract(stakingAddr, stakingABI, signer);
+
+      document.getElementById("walletAddress").innerText =
+        `Conectado: ${address} | Rede: ${network.name} (${network.chainId})`;
+    } catch (err) {
+      console.error(err);
+      alert(err.message || "Erro ao conectar carteira.");
+    } finally {
+      connectBtn.disabled = false;
+    }
+  }
+
+    async function mintNFT() {
+      try {
+        await ensureWalletConnected();
+        await ensureCorrectNetwork();
+
+        const route = document.getElementById("routeInput").value.trim();
+        const co2 = document.getElementById("co2Input").value.trim();
+
+        if (!route) throw new Error("Informe a rota.");
+        if (!co2 || Number(co2) <= 0) throw new Error("Informe um valor de CO2 válido.");
+
+        mintBtn.disabled = true;
+        setText("mintStatus", "Enviando transação...");
+
+        const userAddress = await signer.getAddress();
+
+        const tx = await nftContract.issueCertificate(
+          userAddress,
+          "ipfs://metadados_estatisticos",
+          co2,
+          route
+        );
+
+        document.getElementById("resultArea").style.display = "block";
+        document.getElementById("resumoTx").textContent = `Transação enviada: ${tx.hash}`;
+        document.getElementById("linkEtherscan").href = `https://sepolia.etherscan.io/tx/${tx.hash}`;
+
+        setText("mintStatus", "Aguardando confirmação...", "");
+
+        const receipt = await tx.wait();
+
+        document.getElementById("resumoTx").innerHTML = `
+          <b>Status:</b> Confirmado no bloco ${receipt.blockNumber}<br>
+          <b>Rota:</b> ${route}<br>
+          <b>Impacto:</b> ${co2} kg de CO2 compensados.
+        `;
+
+        setText("mintStatus", "NFT emitido com sucesso.", "success");
+      } catch (err) {
+        console.error(err);
+        setText("mintStatus", err.message || "Erro na emissão do NFT.", "error");
+      } finally {
+        mintBtn.disabled = false;
+      }
+    }
+
+    async function getPrice() {
+      try {
+        await ensureWalletConnected();
+        await ensureCorrectNetwork();
+
+        priceBtn.disabled = true;
+        setText("priceStatus", "Consultando oráculo...");
+
+        const price = await stakingContract.getLatestPrice();
+        const formatted = Number(price) / 1e8;
+
+        document.getElementById("priceDisplay").innerText =
+          `Preço: $${formatted.toFixed(2)}`;
+
+        setText("priceStatus", "Preço atualizado.", "success");
+      } catch (err) {
+        console.error(err);
+        setText("priceStatus", err.message || "Erro ao consultar preço.", "error");
+      } finally {
+        priceBtn.disabled = false;
+      }
+    }
+
+    if (window.ethereum) {
+      window.ethereum.on("accountsChanged", () => window.location.reload());
+      window.ethereum.on("chainChanged", () => window.location.reload());
+    }
+
+    connectBtn.addEventListener("click", connectWallet);
+    mintBtn.addEventListener("click", mintNFT);
+    priceBtn.addEventListener("click", getPrice);
+  </script>
+</body>
+</html>
