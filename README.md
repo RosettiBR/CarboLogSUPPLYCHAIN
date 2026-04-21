@@ -3,6 +3,8 @@ Protocolo descentralizado desenvolvido para rastreabilidade e incentivo à desca
 
 LinkedIn: www.linkedin.com/in/matheus-rosetti-lopes-7a8471373
 
+Link do site: coruscating-florentine-637391.netlify.app 
+
 🏗️ Arquitetura do Sistema
 O protocolo é composto por quatro contratos inteligentes interdependentes, operando em uma arquitetura de injeção de dependências:
 
